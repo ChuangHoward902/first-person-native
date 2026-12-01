@@ -92,13 +92,49 @@ std::atomic<float> g_fovScale{1.0f};
 
 float WidenFov(float degrees, float scale);
 
+// Every frame copy's destination seen (for F9), with its last FOV.
+constexpr int MAX_DSTS = 24;
+std::atomic<std::uintptr_t> g_dsts[MAX_DSTS];
+std::atomic<std::uint32_t> g_dstFov[MAX_DSTS];
+std::atomic<std::uint32_t> g_dstHits[MAX_DSTS];
+// Widen every frame copy (not only the final one): the renderer reads its own copy.
+std::atomic<bool> g_widenAll{true};
+// FOVs this filter produced lately: a copy of an already widened frame is left alone.
+constexpr int RECENT = 32;
+std::atomic<std::uint32_t> g_recent[RECENT];
+std::atomic<std::uint32_t> g_recentAt{0};
+
+void NoteDst(const void* dst, float fov) {
+    const auto d = reinterpret_cast<std::uintptr_t>(dst);
+    std::uint32_t bits;
+    std::memcpy(&bits, &fov, 4);
+    for (int i = 0; i < MAX_DSTS; ++i) {
+        std::uintptr_t cur = g_dsts[i].load(std::memory_order_relaxed);
+        if (cur == 0 && g_dsts[i].compare_exchange_strong(cur, d)) cur = d;
+        if (cur == d) {
+            g_dstFov[i].store(bits, std::memory_order_relaxed);
+            g_dstHits[i].fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+    }
+}
+
 // Called from the hook on whatever thread copies a frame: fov in xmm0, the
 // destination frame in rdx; returns the FOV to store.
 float FovFilter(float fov, const void* dst) {
-    if (dst != g_finalFrame.load(std::memory_order_relaxed)) return fov;
+    NoteDst(dst, fov);
+    if (!g_widenAll.load(std::memory_order_relaxed) && dst != g_finalFrame.load(std::memory_order_relaxed)) return fov;
     const float s = g_fovScale.load(std::memory_order_relaxed);
     if (s == 1.0f || !(fov > 1.0f && fov < 170.0f)) return fov;
-    return WidenFov(fov, s);
+    std::uint32_t bits;
+    std::memcpy(&bits, &fov, 4);
+    for (const auto& r : g_recent) {
+        if (r.load(std::memory_order_relaxed) == bits) return fov;  // already widened
+    }
+    const float out = WidenFov(fov, s);
+    std::memcpy(&bits, &out, 4);
+    g_recent[g_recentAt.fetch_add(1, std::memory_order_relaxed) % RECENT].store(bits, std::memory_order_relaxed);
+    return out;
 }
 
 // Address of the final rendered FOV (degrees), checked against the getter's bytes.
@@ -172,6 +208,15 @@ void FindFovWriters(std::uintptr_t base, float* finalFov) {
     shvi::wait(50);
     RemoveVectoredExceptionHandler(h);
     Log("first_person_native: F9 %d writes", g_writerHits.load());
+    for (int i = 0; i < MAX_DSTS; ++i) {
+        const std::uintptr_t d = g_dsts[i].load();
+        if (!d) break;
+        float f;
+        const std::uint32_t bits = g_dstFov[i].load();
+        std::memcpy(&f, &bits, 4);
+        Log("first_person_native: F9 frame copy to %p: %u copies, last FOV %.1f deg%s", reinterpret_cast<void*>(d),
+            g_dstHits[i].load(), f, reinterpret_cast<const void*>(d) == g_finalFrame.load() ? " (final)" : "");
+    }
     for (auto& w : g_writers) {
         const std::uintptr_t rip = w.load();
         if (!rip) break;
@@ -437,120 +482,6 @@ bool InstallFovHook(std::uintptr_t base, float* finalFov) {
     return true;
 }
 
-// ---- No dark edges -------------------------------------------------------------------
-// The post-processing setup copies two screen-gradient parameter blocks from globals
-// (RVA 0xAB4982C.., 0xAB49884..) into the frame constants every frame. Same idea as the
-// console "No Dark Edges" patch: the loads are pointed at our own table, which mirrors
-// the globals every frame except for the gradient strengths, which are zeroed.
-constexpr std::uintptr_t RVA_EDGE_GLOBALS = 0x0AB49820;
-constexpr std::size_t EDGE_GLOBALS_SIZE = 0xA0;
-struct EdgeSite { std::uintptr_t rva; std::uint8_t dispAt, len; std::uintptr_t target; };
-constexpr EdgeSite EDGE_SITES[] = {
-    {0x0162FA9A, 4, 8, 0x0AB49830},   // vmovaps   xmm0, [block 1 + 4]
-    {0x0162FAA2, 4, 8, 0x0AB4982C},   // vunpcklpd xmm1, xmm0, [block 1]
-    {0x0162FAAF, 5, 10, 0x0AB49844},  // vinsertps xmm0, xmm0, [block 1 + 0x18]
-    {0x0162FAC9, 4, 8, 0x0AB49848},   // vmovss    xmm0, [block 1 strength]
-    {0x0162FADB, 4, 9, 0x0AB4984C},   // vshufps   xmm0, xmm0, [block 1 strength + 4]
-    {0x0162FBB8, 4, 8, 0x0AB498A0},   // vmovss    xmm0, [block 2 strength]
-    {0x0162FBC6, 4, 9, 0x0AB498A4},   // vshufps   xmm0, xmm0, [block 2 strength + 4]
-};
-// Table offsets (relative to RVA_EDGE_GLOBALS) that are overridden.
-constexpr struct { std::size_t off; float value; } EDGE_OVERRIDES[] = {
-    {0x0C, 1.1f},                               // block 1 edge level = its centre level
-    {0x28, 0.0f}, {0x2C, 0.0f}, {0x30, 0.0f},   // block 1 strengths
-    {0x80, 0.0f}, {0x84, 0.0f}, {0x88, 0.0f},   // block 2 strengths
-};
-
-struct EdgePatch {
-    std::uintptr_t base = 0;
-    std::uint8_t* table = nullptr;   // 16-byte aligned like the globals (table + 0x10 <-> 0xAB49830)
-    std::int32_t orig[std::size(EDGE_SITES)] = {};
-    std::int32_t moved[std::size(EDGE_SITES)] = {};
-    bool on = false;
-};
-EdgePatch g_edges;
-
-// Writes 4-byte code displacements with every other thread of the game paused, so
-// none of them can run an instruction while its bytes are half written.
-void WriteCodeDisps(std::uintptr_t base, const std::int32_t* values) {
-    HANDLE threads[512];
-    int count = 0;
-    const DWORD self = GetCurrentThreadId(), pid = GetCurrentProcessId();
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-    if (snap != INVALID_HANDLE_VALUE) {
-        THREADENTRY32 te{sizeof(te)};
-        for (BOOL ok = Thread32First(snap, &te); ok && count < 512; ok = Thread32Next(snap, &te)) {
-            if (te.th32OwnerProcessID != pid || te.th32ThreadID == self) continue;
-            if (HANDLE t = OpenThread(THREAD_SUSPEND_RESUME, FALSE, te.th32ThreadID)) {
-                if (SuspendThread(t) != static_cast<DWORD>(-1)) threads[count++] = t;
-                else CloseHandle(t);
-            }
-        }
-        CloseHandle(snap);
-    }
-    for (std::size_t i = 0; i < std::size(EDGE_SITES); ++i) {
-        auto* at = reinterpret_cast<std::uint8_t*>(base + EDGE_SITES[i].rva + EDGE_SITES[i].dispAt);
-        DWORD old;
-        if (VirtualProtect(at, 4, PAGE_EXECUTE_READWRITE, &old)) {
-            std::memcpy(at, &values[i], 4);
-            VirtualProtect(at, 4, old, &old);
-        }
-    }
-    FlushInstructionCache(GetCurrentProcess(), nullptr, 0);
-    for (int i = 0; i < count; ++i) { ResumeThread(threads[i]); CloseHandle(threads[i]); }
-}
-
-void RefreshEdgeTable() {
-    if (!g_edges.on) return;
-    std::memcpy(g_edges.table, reinterpret_cast<const void*>(g_edges.base + RVA_EDGE_GLOBALS), EDGE_GLOBALS_SIZE);
-    for (const auto& o : EDGE_OVERRIDES) std::memcpy(g_edges.table + o.off, &o.value, 4);
-}
-
-bool PrepareEdges(std::uintptr_t base) {
-    for (std::size_t i = 0; i < std::size(EDGE_SITES); ++i) {
-        const auto& s = EDGE_SITES[i];
-        auto* ins = reinterpret_cast<std::uint8_t*>(base + s.rva);
-        std::memcpy(&g_edges.orig[i], ins + s.dispAt, 4);
-        if (reinterpret_cast<std::uintptr_t>(ins) + s.len + g_edges.orig[i] != base + s.target) {
-            Log("first_person_native: dark-edge code does not match at RVA 0x%llX; edges left alone",
-                static_cast<unsigned long long>(s.rva));
-            return false;
-        }
-    }
-    // The table must be within rel32 reach: look for free space just past the image.
-    SYSTEM_INFO si;
-    GetSystemInfo(&si);
-    for (std::uintptr_t p = base + TITLE_SIZE; p < base + 0x7F000000; p += si.dwAllocationGranularity) {
-        if (void* m = VirtualAlloc(reinterpret_cast<void*>(p), 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)) {
-            g_edges.table = static_cast<std::uint8_t*>(m) + 0x20;   // + 0x20: keeps 0xAB49830 <-> 16-byte aligned
-            break;
-        }
-    }
-    if (!g_edges.table) { Log("first_person_native: no memory near the game for the edge table"); return false; }
-    for (std::size_t i = 0; i < std::size(EDGE_SITES); ++i) {
-        const auto& s = EDGE_SITES[i];
-        const std::uintptr_t next = base + s.rva + s.len;
-        const std::uintptr_t to = reinterpret_cast<std::uintptr_t>(g_edges.table) + (s.target - RVA_EDGE_GLOBALS);
-        const std::int64_t d = static_cast<std::int64_t>(to) - static_cast<std::int64_t>(next);
-        if (d < INT32_MIN || d > INT32_MAX) { Log("first_person_native: edge table out of reach"); return false; }
-        g_edges.moved[i] = static_cast<std::int32_t>(d);
-    }
-    g_edges.base = base;
-    return true;
-}
-
-void SetEdges(bool on) {
-    if (!g_edges.base || on == g_edges.on) return;
-    if (on) { g_edges.on = true; RefreshEdgeTable(); }
-    WriteCodeDisps(g_edges.base, on ? g_edges.moved : g_edges.orig);
-    g_edges.on = on;
-    Log("first_person_native: dark screen edges %s", on ? "removed" : "back to the game's");
-}
-
-bool ReadNoDarkEdges(const std::wstring& ini) {
-    return GetPrivateProfileIntW(L"screen", L"no_dark_edges", 1, ini.c_str()) != 0;
-}
-
 template <class T> T Field(std::uintptr_t obj, std::size_t off) {
     return *reinterpret_cast<volatile T*>(obj + off);
 }
@@ -584,10 +515,6 @@ void ScriptMain(void*) {
             fov.firstPerson, fov.thirdPerson, *finalFov);
     }
 
-    if (GetPrivateProfileIntW(L"screen", L"no_dark_edges", -1, ini.c_str()) == -1)
-        WritePrivateProfileStringW(L"screen", L"no_dark_edges", L"1", ini.c_str());
-    if (PrepareEdges(base)) SetEdges(ReadNoDarkEdges(ini));
-
     std::uintptr_t lastObj = 0;
     std::int32_t lastMode = -99, lastPrev = -99, lastReq = -99;
     std::int32_t savedRequest = 0;
@@ -597,9 +524,8 @@ void ScriptMain(void*) {
 
     for (;;) {
         if (finalFov && g_findWriters.exchange(false)) FindFovWriters(base, finalFov);
-        RefreshEdgeTable();
         if (++frame % 180 == 0) {
-            SetEdges(ReadNoDarkEdges(ini));
+            g_widenAll = GetPrivateProfileIntW(L"fov", L"all_frames", 1, ini.c_str()) != 0;
             const FovSettings next = LoadFov(ini);
             if (next.firstPerson != fov.firstPerson || next.thirdPerson != fov.thirdPerson) {
                 fov = next;

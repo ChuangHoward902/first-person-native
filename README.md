@@ -67,17 +67,6 @@ The game's first-person view is about 54° vertical (about 84° horizontal at 16
 
 How: every camera frame is copied by one function that stores the frame's FOV (RVA `0x53AFAC5`). The plugin hooks that store through a stub in `int3` padding, and only for the final rendered frame widens the FOV by the multiplier for the current view. Everything that renders from the final frame then uses it.
 
-## No dark screen edges
-
-The game darkens the top, bottom and sides of the picture with a screen gradient. The plugin removes it by default. To keep the game's look, set this in `first_person_native.ini` (picked up within a few seconds):
-
-```ini
-[screen]
-no_dark_edges=0
-```
-
-How: every frame the post-processing setup copies two gradient parameter blocks from globals into the frame constants (code at RVA `0x162FA9A` to `0x162FBC6`). The plugin points those loads at its own table, which mirrors the globals every frame but sets the gradient strengths to zero. Only the 4-byte displacements of the loads change. They are written while the game's other threads are paused for a moment, so it can be switched while the game runs.
-
 ## How it works
 
 The game's camera controller keeps a few fields in its object:
@@ -116,7 +105,6 @@ The plugin is written to `build\shvi\plugins\first_person_native.asi`.
 ## Credits
 
 - **ZiZc3** ([github.com/ZiZc3](https://github.com/ZiZc3)) found that the game has a built-in first-person mode and showed how to switch it on a console build. This plugin ports that idea to the Xbox Series build. It contains no code from that project.
-- **OverkillLabs3** ([github.com/OverkillLabs3](https://github.com/OverkillLabs3)) researched the dark screen edges on the console build. The edge removal here is a port of that idea.
 - **modpapi** ([github.com/modpapi](https://github.com/modpapi)) for the SHVI SDK and core.
 - The VIctory project for the compatibility runtime.
 
