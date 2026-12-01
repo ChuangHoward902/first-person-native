@@ -1,0 +1,91 @@
+# first_person_native (experimental)
+
+An SHVI plugin that turns on the game's own built-in first-person view, which the game ships but does not expose. It does not add a custom camera. It asks the game's camera system to switch to the first-person mode that is already there.
+
+> **This repository contains no game files.** You must supply your own copy of the game. Nothing here downloads, extracts or redistributes game content.
+
+## Requirements
+
+- Your own copy of the supported Xbox Series build of the game (PE timestamp `1794606036`). The plugin checks the exact code it relies on at startup. With any other build it logs a message and changes nothing.
+- A VIctory runtime that supports SHVI hosted start (the `VICTORY_SCRIPTHOOK=1` adapter). Not every VIctory fork has this.
+- The SHVI core (`shvi_core.dll`) built from the SHVI SDK by [modpapi](https://github.com/modpapi), installed with its `shvi\plugins\` folder.
+
+## Tested with
+
+| Component | Version |
+|---|---|
+| Runtime | [eikkapine/victory-amd](https://github.com/eikkapine/victory-amd) v2026.11.30.8, rebuilt with the SHVI hosted-start adapter from [Keel62155/VIctoryTrainer](https://github.com/Keel62155/VIctoryTrainer) |
+| SHVI core | Built from the SDK revision pinned by VIctoryTrainer |
+| GPU | AMD Radeon RX 9070 XT |
+
+The released victory-amd build does not include the SHVI adapter. To add it to victory-amd or any other VIctory fork, follow the "Integrate a VIctory fork" section of the [VIctoryTrainer README](https://github.com/Keel62155/VIctoryTrainer#integrate-a-victory-fork). The adapter is GPL-3.0 and is not included in this repository.
+
+Other VIctory forks should work if they call the SHVI hosted-start adapter after the game image is mapped. The plugin checks the game code it relies on and does nothing if it does not match.
+
+## Install
+
+1. Copy `first_person_native.asi` into your `shvi\plugins\` folder.
+2. Start the game as usual through your VIctory runtime with SHVI enabled.
+3. Check `shvi\shvi.log` for these two lines:
+
+   ```
+   first_person_native: camera capture installed (...)
+   first_person_native: ready. ...
+   ```
+
+## Keys
+
+| Key | Action | Default |
+|---|---|---|
+| F6 | First person on / off | Off |
+| F8 | Keep first person in vehicles too (experimental) | On |
+| F7 | Write the camera fields to the log (for debugging) | |
+
+Every change is written to `shvi\shvi.log` with the `first_person_native:` prefix.
+
+## How it works
+
+The game's camera controller keeps a few fields in its object:
+
+| Offset | Meaning |
+|---|---|
+| `+0x98` | Current view mode (`0` = third person, `2` = first person) |
+| `+0x9C` | Previous view mode |
+| `+0xA8` | Requested view mode (`-1` = none) |
+
+Every frame, the camera update function (RVA `0xAA00F0`) compares the requested mode with the current one and, when they differ, runs the game's own switching logic.
+
+1. At startup the plugin finds the game image by its PE timestamp and verifies the bytes at the call site and at the start of the update function.
+2. It redirects the single call to the update function (RVA `0x4224457`) through a 25-byte stub placed in unused `int3` padding inside the game's code. The stub records the camera object, then jumps to the original function. The call's 4-byte target is swapped with one atomic write.
+3. While F6 is on, the plugin sets the requested mode (`+0xA8`) to `2` each frame. The game then switches itself. Pressing F6 again restores the previous request.
+
+## Build
+
+You need Visual Studio 2022 or newer with the C++ desktop workload, CMake 3.24+, and a checkout of the SHVI SDK. Use the same checkout you built `shvi_core.dll` from.
+
+```powershell
+$env:SHVI_SDK = "D:\src\shvi-sdk"   # your SHVI SDK checkout
+cmake -S . -B build -A x64
+cmake --build build --config Release
+ctest --test-dir build -C Release     # loads the plugin in the SDK simulator
+```
+
+The plugin is written to `build\shvi\plugins\first_person_native.asi`.
+
+## Known limits
+
+- Only one game build is supported. Other builds are detected and left alone.
+- First person in vehicles is untested. Press F8 to turn it off if the view looks wrong.
+- The plugin writes to the game's memory and code. Use it offline only, at your own risk.
+
+## Credits
+
+- **ZiZc3** ([github.com/ZiZc3](https://github.com/ZiZc3)) found that the game has a built-in first-person mode and showed how to switch it on a console build. This plugin ports that idea to the Xbox Series build. It contains no code from that project.
+- **modpapi** ([github.com/modpapi](https://github.com/modpapi)) for the SHVI SDK and core.
+- The VIctory project for the compatibility runtime.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
+
+This project is not affiliated with or endorsed by the game's publisher or developer.
