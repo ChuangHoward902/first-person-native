@@ -40,25 +40,43 @@ Other VIctory forks should work if they call the SHVI hosted-start adapter after
 | F6 | First person on / off | Off |
 | F8 | Keep first person in vehicles too (experimental) | On |
 | F7 | Write the camera fields to the log (for debugging) | |
+| F9 | Log which game code writes the final FOV, for 2 seconds (for debugging) | |
 
 Every change is written to `shvi\shvi.log` with the `first_person_native:` prefix.
 
 ## Field of view (first person only)
 
-The plugin can widen the view in first person and leave third person as it is. It does this through the FOV patch of the ultrawide mod by [outcome](https://github.com/outcome), which multiplies the camera FOV by one value that the plugin changes whenever the view mode changes.
+The plugin can widen the view in first person and leave third person as it is. Edit `first_person_native.ini` next to the plugin (created on first start):
 
-1. Install the ultrawide mod and set `fov_scale` in its `uw-options.ini` to any value other than `1` (for example `1.4`). This puts its FOV patch in place.
-2. Edit `first_person_native.ini` next to the plugin (created on first start):
+```ini
+[fov]
+first_person=1.6
+third_person=1.0
+```
 
-   ```ini
-   [fov]
-   first_person=1.4
-   third_person=1.0
-   ```
+Values are lens multipliers from `0.5` to `2.0`: the plugin scales `tan(fov/2)`, so the picture zooms out evenly without stretching. Changes are picked up within a few seconds, without restarting.
 
-   Values are multipliers from `0.5` to `2.0`. `1.4` is 40% wider. Changes are picked up within a few seconds, without restarting.
+The game's first-person view is about 54° vertical (about 84° horizontal at 16:9). Approximate horizontal FOV at 16:9:
 
-Without the ultrawide mod's FOV patch, the plugin leaves the FOV alone and says so in the log.
+| Multiplier | Horizontal FOV |
+|---|---|
+| 1.0 | 84° |
+| 1.4 | 104° |
+| 1.6 | 110° |
+| 2.0 | 122° |
+
+How: every camera frame is copied by one function that stores the frame's FOV (RVA `0x53AFAC5`). The plugin hooks that store through a stub in `int3` padding, and only for the final rendered frame widens the FOV by the multiplier for the current view. Everything that renders from the final frame then uses it.
+
+## No dark screen edges
+
+The game darkens the top, bottom and sides of the picture with a screen gradient. The plugin removes it by default. To keep the game's look, set this in `first_person_native.ini` (picked up within a few seconds):
+
+```ini
+[screen]
+no_dark_edges=0
+```
+
+How: every frame the post-processing setup copies two gradient parameter blocks from globals into the frame constants (code at RVA `0x162FA9A` to `0x162FBC6`). The plugin points those loads at its own table, which mirrors the globals every frame but sets the gradient strengths to zero. Only the 4-byte displacements of the loads change. They are written while the game's other threads are paused for a moment, so it can be switched while the game runs.
 
 ## How it works
 
@@ -98,6 +116,7 @@ The plugin is written to `build\shvi\plugins\first_person_native.asi`.
 ## Credits
 
 - **ZiZc3** ([github.com/ZiZc3](https://github.com/ZiZc3)) found that the game has a built-in first-person mode and showed how to switch it on a console build. This plugin ports that idea to the Xbox Series build. It contains no code from that project.
+- **OverkillLabs3** ([github.com/OverkillLabs3](https://github.com/OverkillLabs3)) researched the dark screen edges on the console build. The edge removal here is a port of that idea.
 - **modpapi** ([github.com/modpapi](https://github.com/modpapi)) for the SHVI SDK and core.
 - The VIctory project for the compatibility runtime.
 
