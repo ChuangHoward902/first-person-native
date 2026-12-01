@@ -39,6 +39,8 @@ Other VIctory forks should work if they call the SHVI hosted-start adapter after
 |---|---|---|
 | F6 | First person on / off | Off |
 | F8 | Keep first person in vehicles too (experimental) | On |
+| `=` / Numpad `+` | Widen the first-person view by 0.1 (saved to the ini) | |
+| `-` / Numpad `-` | Narrow the first-person view by 0.1 (saved to the ini) | |
 | F7 | Write the camera fields to the log (for debugging) | |
 | F9 | Log which game code writes the final FOV, for 2 seconds (for debugging) | |
 

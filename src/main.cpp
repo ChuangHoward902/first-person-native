@@ -276,6 +276,8 @@ void Log(const char* fmt, ...) {
     shvi::api()->log(buf);
 }
 
+std::atomic<int> g_fovStep{0};
+
 void OnKey(std::uint32_t vk, int isDown, void*) {
     static bool held[256] = {};
     if (vk >= 256) return;
@@ -286,6 +288,8 @@ void OnKey(std::uint32_t vk, int isDown, void*) {
     else if (vk == KEY_VEHICLES) { g_inVehicles = !g_inVehicles; g_vehicleToggled = true; }
     else if (vk == KEY_DUMP) g_dumpNow = true;
     else if (vk == KEY_FIND_FOV_WRITER) g_findWriters = true;
+    else if (vk == 0xBB || vk == 0x6B) g_fovStep += 1;   // = or numpad +: wider
+    else if (vk == 0xBD || vk == 0x6D) g_fovStep -= 1;   // - or numpad -: narrower
 }
 
 // The game image: VIctory maps it as a DLL from its cache, under another name.
@@ -524,6 +528,17 @@ void ScriptMain(void*) {
 
     for (;;) {
         if (finalFov && g_findWriters.exchange(false)) FindFovWriters(base, finalFov);
+        if (const int step = g_fovStep.exchange(0)) {
+            const float next = std::round((fov.firstPerson + 0.1f * step) * 10.0f) / 10.0f;
+            fov.firstPerson = next < 0.5f ? 0.5f : (next > 2.0f ? 2.0f : next);
+            wchar_t text[16];
+            std::swprintf(text, 16, L"%.1f", fov.firstPerson);
+            WritePrivateProfileStringW(L"fov", L"first_person", text, ini.c_str());
+            // Horizontal FOV at 16:9 from the game's 54 deg vertical first-person view.
+            const double h = 2.0 * std::atan(std::tan(27.0 * 3.14159265358979 / 180.0) * fov.firstPerson * 16.0 / 9.0);
+            Log("first_person_native: FOV first person x%.1f (about %.0f deg horizontal at 16:9), saved",
+                fov.firstPerson, h * 180.0 / 3.14159265358979);
+        }
         if (++frame % 180 == 0) {
             g_widenAll = GetPrivateProfileIntW(L"fov", L"all_frames", 1, ini.c_str()) != 0;
             const FovSettings next = LoadFov(ini);
