@@ -43,6 +43,23 @@ Other VIctory forks should work if they call the SHVI hosted-start adapter after
 
 Every change is written to `shvi\shvi.log` with the `first_person_native:` prefix.
 
+## Field of view (first person only)
+
+The plugin can widen the view in first person and leave third person as it is. It does this through the FOV patch of the ultrawide mod by [outcome](https://github.com/outcome), which multiplies the camera FOV by one value that the plugin changes whenever the view mode changes.
+
+1. Install the ultrawide mod and set `fov_scale` in its `uw-options.ini` to any value other than `1` (for example `1.4`). This puts its FOV patch in place.
+2. Edit `first_person_native.ini` next to the plugin (created on first start):
+
+   ```ini
+   [fov]
+   first_person=1.4
+   third_person=1.0
+   ```
+
+   Values are multipliers from `0.5` to `2.0`. `1.4` is 40% wider. Changes are picked up within a few seconds, without restarting.
+
+Without the ultrawide mod's FOV patch, the plugin leaves the FOV alone and says so in the log.
+
 ## How it works
 
 The game's camera controller keeps a few fields in its object:

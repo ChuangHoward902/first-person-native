@@ -32,6 +32,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
+#include <string>
 
 namespace {
 
@@ -66,6 +68,80 @@ volatile std::uintptr_t g_lastObject = 0;
 // rel32 reach of the call site). It only uses rax, which is free at a call.
 constexpr std::size_t STUB_SIZE = 25;
 constexpr std::size_t CAVE_MIN = 48;  // only use a padding run at least this long
+
+// First-person-only FOV. The ultrawide mod's FOV patch (fov_scale in its
+// uw-options.ini) multiplies the camera FOV by one float that the game reads
+// every frame: `vmulss xmm7, xmm7, [rip+disp]` at this RVA, the float right after
+// its jump back. We set that float per view: one value in first person, another
+// otherwise. Without that patch in place the FOV is left alone.
+constexpr std::uintptr_t RVA_UW_FOV_CODE  = 0x05F409D2;
+constexpr std::uintptr_t RVA_UW_FOV_SCALE = 0x05F409E7;
+
+class FovControl {
+public:
+    bool Init(std::uintptr_t base) {
+        const auto* code = reinterpret_cast<const std::uint8_t*>(base + RVA_UW_FOV_CODE);
+        static const std::uint8_t vmulss[] = {0xC5, 0xC2, 0x59, 0x3D};
+        std::int32_t disp;
+        std::memcpy(&disp, code + 4, 4);
+        if (std::memcmp(code, vmulss, sizeof(vmulss)) != 0 ||
+            reinterpret_cast<std::uintptr_t>(code) + 8 + disp != base + RVA_UW_FOV_SCALE) {
+            return false;
+        }
+        scale_ = reinterpret_cast<float*>(base + RVA_UW_FOV_SCALE);
+        current_ = *scale_;
+        return true;
+    }
+    float Current() const { return current_; }
+    void Set(float v) {
+        if (!scale_ || v == current_) return;
+        DWORD old;
+        if (!VirtualProtect(scale_, sizeof(float), PAGE_EXECUTE_READWRITE, &old)) return;
+        *reinterpret_cast<volatile float*>(scale_) = v;
+        VirtualProtect(scale_, sizeof(float), old, &old);
+        current_ = v;
+    }
+
+private:
+    float* scale_ = nullptr;
+    float current_ = 1.0f;
+};
+
+// first_person_native.ini next to the plugin: [fov] first_person / third_person.
+struct FovSettings {
+    float firstPerson = 1.4f;
+    float thirdPerson = 1.0f;
+};
+
+std::wstring IniPath() {
+    HMODULE self = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCWSTR>(&IniPath), &self);
+    wchar_t path[MAX_PATH] = {};
+    GetModuleFileNameW(self, path, MAX_PATH);
+    std::wstring p(path);
+    const auto slash = p.find_last_of(L"\\/");
+    return (slash == std::wstring::npos ? std::wstring() : p.substr(0, slash + 1)) + L"first_person_native.ini";
+}
+
+float ReadScale(const std::wstring& ini, const wchar_t* key, float fallback) {
+    wchar_t buf[32] = {};
+    GetPrivateProfileStringW(L"fov", key, L"", buf, 32, ini.c_str());
+    wchar_t* end = nullptr;
+    const float v = std::wcstof(buf, &end);
+    return (end != buf && v >= 0.5f && v <= 2.0f) ? v : fallback;
+}
+
+FovSettings LoadFov(const std::wstring& ini) {
+    if (GetFileAttributesW(ini.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        WritePrivateProfileStringW(L"fov", L"first_person", L"1.4", ini.c_str());
+        WritePrivateProfileStringW(L"fov", L"third_person", L"1.0", ini.c_str());
+    }
+    FovSettings s;
+    s.firstPerson = ReadScale(ini, L"first_person", s.firstPerson);
+    s.thirdPerson = ReadScale(ini, L"third_person", s.thirdPerson);
+    return s;
+}
 
 void Log(const char* fmt, ...) {
     char buf[512];
@@ -209,17 +285,39 @@ void ScriptMain(void*) {
     Log("first_person_native: ready. F6 first person on/off, F8 also in vehicles (now %s), F7 log camera fields",
         g_inVehicles ? "ON" : "OFF");
 
+    const std::wstring ini = IniPath();
+    FovSettings fov = LoadFov(ini);
+    FovControl fovControl;
+    const bool fovReady = fovControl.Init(base);
+    if (fovReady) {
+        Log("first_person_native: FOV ready (ultrawide mod's patch found): first person x%.2f, third person x%.2f "
+            "(edit first_person_native.ini; read every few seconds)", fov.firstPerson, fov.thirdPerson);
+    } else {
+        Log("first_person_native: FOV left alone: the ultrawide mod's FOV patch is not in place "
+            "(set fov_scale in uw-options.ini to something other than 1, and a non-Auto resolution)");
+    }
+
     std::uintptr_t lastObj = 0;
     std::int32_t lastMode = -99, lastPrev = -99, lastReq = -99;
     std::int32_t savedRequest = 0;
     bool holding = false;
     bool lastOnFoot = true;
+    unsigned frame = 0;
 
     for (;;) {
+        if (fovReady && ++frame % 180 == 0) {
+            const FovSettings next = LoadFov(ini);
+            if (next.firstPerson != fov.firstPerson || next.thirdPerson != fov.thirdPerson) {
+                fov = next;
+                Log("first_person_native: FOV now first person x%.2f, third person x%.2f", fov.firstPerson,
+                    fov.thirdPerson);
+            }
+        }
         const std::uintptr_t obj = g_lastObject;
         if (obj) {
             if (obj != lastObj) { Dump(obj, "camera object"); lastObj = obj; }
             const auto mode = Field<std::int32_t>(obj, OFF_MODE);
+            if (fovReady) fovControl.Set(mode == MODE_FIRST_PERSON ? fov.firstPerson : fov.thirdPerson);
             const auto prev = Field<std::int32_t>(obj, OFF_PREV_MODE);
             const auto req = Field<std::int32_t>(obj, OFF_REQUESTED);
             if (mode != lastMode || prev != lastPrev || req != lastReq) {
