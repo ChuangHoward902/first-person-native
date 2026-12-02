@@ -37,6 +37,7 @@ Other VIctory forks should work if they call the SHVI hosted-start adapter after
 
 | Key | Action | Default |
 |---|---|---|
+| F5 | Open / close the in-game menu (view and wheel settings) | |
 | F6 | First person on / off | Off |
 | F8 | Keep first person in vehicles too (experimental) | On |
 | `=` / Numpad `+` | Widen the first-person view by 0.1 (saved to the ini) | |
@@ -68,6 +69,17 @@ The game's first-person view is about 54° vertical (about 84° horizontal at 16
 | 2.0 | 122° |
 
 How: every camera frame is copied by one function that stores the frame's FOV (RVA `0x53AFAC5`). The plugin hooks that store through a stub in `int3` padding, and only for the final rendered frame widens the FOV by the multiplier for the current view. Everything that renders from the final frame then uses it.
+
+## In-game menu (F5)
+
+F5 opens a menu drawn by the game's own UI functions. Arrow keys or Numpad 8 / 2 move, Left / Right (Numpad 4 / 6) change a value, Enter selects, Backspace goes back. Every change takes effect at once and is saved to `first_person_native.ini`.
+
+- **View / FOV**: first person on / off, first person in vehicles, first-person FOV, third-person FOV.
+- **Steering wheel**: centering force, centering at small turns (the share of the centering that pulls in full as soon as the wheel leaves the centre), damping, impact / rumble, steering sensitivity and anti dead zone. These are handed to the runtime as `VICTORY_WHEEL_*` environment variables and saved under `[wheel]`. They only do something with a VIctory runtime that has steering-wheel support reading those variables; the released runtimes do not.
+
+## Aiming
+
+While the player aims or shoots in first person, the widened FOV eases back to the game's own value and widens again afterwards. The game zooms the aim camera from the FOV it last drew; widening that again made the view pump in and out.
 
 ## How it works
 

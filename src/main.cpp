@@ -20,6 +20,8 @@
 
 #include <shvi/natives_full.hpp>
 #include <shvi/shvi.hpp>
+#include <shvi/ui.hpp>
+#include <shvi/vi_ui.hpp>
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -27,6 +29,7 @@
 #include <windows.h>
 #include <tlhelp32.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdarg>
@@ -278,7 +281,16 @@ void Log(const char* fmt, ...) {
 
 std::atomic<int> g_fovStep{0};
 
+// The in-game menu (F5): FOV, first person and the steering wheel's settings.
+shvi::ui::KeyMap MenuKeys() {
+    shvi::ui::KeyMap k;
+    k.open = {0x74};  // F5
+    return k;
+}
+shvi::ui::InputQueue g_menuInput{MenuKeys()};
+
 void OnKey(std::uint32_t vk, int isDown, void*) {
+    shvi::ui::InputQueue::OnKey(vk, isDown, &g_menuInput);
     static bool held[256] = {};
     if (vk >= 256) return;
     if (!isDown) { held[vk] = false; return; }
@@ -519,14 +531,108 @@ void ScriptMain(void*) {
             fov.firstPerson, fov.thirdPerson, *finalFov);
     }
 
+    // Steering wheel settings: kept in [wheel] of the ini and handed to the VIctory
+    // runtime (the same process) as its VICTORY_WHEEL_* variables, which it reads
+    // again every half second.
+    struct WheelSettings { int spring, damper, rumble; float gain, antiDead; int floor; };
+    auto envInt = [](const wchar_t* name, int fallback) {
+        wchar_t buf[32] = {};
+        return GetEnvironmentVariableW(name, buf, 32) ? _wtoi(buf) : fallback;
+    };
+    auto envFloat = [](const wchar_t* name, float fallback) {
+        wchar_t buf[32] = {};
+        return GetEnvironmentVariableW(name, buf, 32) ? static_cast<float>(_wtof(buf)) : fallback;
+    };
+    auto iniFloat = [&](const wchar_t* key, float fallback) {
+        wchar_t buf[32] = {};
+        GetPrivateProfileStringW(L"wheel", key, L"", buf, 32, ini.c_str());
+        return buf[0] ? static_cast<float>(_wtof(buf)) : fallback;
+    };
+    WheelSettings wheel{
+        static_cast<int>(iniFloat(L"spring", static_cast<float>(envInt(L"VICTORY_WHEEL_SPRING", 35)))),
+        static_cast<int>(iniFloat(L"damper", static_cast<float>(envInt(L"VICTORY_WHEEL_DAMPER", 20)))),
+        static_cast<int>(iniFloat(L"rumble", static_cast<float>(envInt(L"VICTORY_WHEEL_RUMBLE", 60)))),
+        iniFloat(L"gain", envFloat(L"VICTORY_WHEEL_GAIN", 2.0f)),
+        iniFloat(L"anti_deadzone", envFloat(L"VICTORY_WHEEL_ANTIDEADZONE", 0.2f)),
+        static_cast<int>(iniFloat(L"spring_floor", static_cast<float>(envInt(L"VICTORY_WHEEL_SPRING_FLOOR", 50)))),
+    };
+    auto applyWheel = [&](bool save) {
+        wchar_t v[32];
+        const struct { const wchar_t* env; const wchar_t* key; bool isFloat; float value; } items[] = {
+            {L"VICTORY_WHEEL_SPRING", L"spring", false, static_cast<float>(wheel.spring)},
+            {L"VICTORY_WHEEL_DAMPER", L"damper", false, static_cast<float>(wheel.damper)},
+            {L"VICTORY_WHEEL_RUMBLE", L"rumble", false, static_cast<float>(wheel.rumble)},
+            {L"VICTORY_WHEEL_GAIN", L"gain", true, wheel.gain},
+            {L"VICTORY_WHEEL_ANTIDEADZONE", L"anti_deadzone", true, wheel.antiDead},
+            {L"VICTORY_WHEEL_SPRING_FLOOR", L"spring_floor", false, static_cast<float>(wheel.floor)},
+        };
+        for (const auto& it : items) {
+            if (it.isFloat) std::swprintf(v, 32, L"%.2f", it.value);
+            else std::swprintf(v, 32, L"%d", static_cast<int>(it.value));
+            SetEnvironmentVariableW(it.env, v);
+            if (save) WritePrivateProfileStringW(L"wheel", it.key, v, ini.c_str());
+        }
+    };
+    // Values saved by the menu win over the launcher's.
+    if (GetPrivateProfileIntW(L"wheel", L"spring", -1, ini.c_str()) != -1) applyWheel(false);
+    else SetEnvironmentVariableW(L"VICTORY_WHEEL_SPRING_FLOOR", std::to_wstring(wheel.floor).c_str());
+    auto saveFov = [&] {
+        wchar_t v[16];
+        std::swprintf(v, 16, L"%.1f", fov.firstPerson);
+        WritePrivateProfileStringW(L"fov", L"first_person", v, ini.c_str());
+        std::swprintf(v, 16, L"%.1f", fov.thirdPerson);
+        WritePrivateProfileStringW(L"fov", L"third_person", v, ini.c_str());
+    };
+    bool menuFirstPerson = g_wantFirstPerson, menuInVehicles = g_inVehicles;
+    namespace ui = shvi::ui;
+    ui::Style style;
+    style.rootCaption = "F5 CLOSE";
+    // Dark blue.
+    style.header = {10, 24, 58, 245};
+    style.accent = {40, 90, 190, 255};
+    style.highlight = {120, 180, 250, 240};      // the chosen row: light blue
+    style.text = {175, 210, 255, 255};           // the rows' text: light blue
+    style.textSelected = {8, 22, 56, 255};       // dark text on the light blue row
+    style.sectionText = {110, 160, 240, 255};
+    style.switchOn = {70, 140, 235, 255};
+    style.background = {6, 12, 28, 210};
+    style.sub = {4, 10, 26, 230};
+    style.footer = {4, 10, 26, 235};
+    ui::Menu menu("VIEW & WHEEL");
+    ui::Page& view = menu.AddPage("VIEW");
+    ui::Page& wheelPage = menu.AddPage("STEERING WHEEL");
+    menu.Root().Submenu("View / FOV", view).Submenu("Steering wheel", wheelPage);
+    view.Toggle("First person", &menuFirstPerson, [&] { g_wantFirstPerson = menuFirstPerson; g_toggled = true; })
+        .Toggle("First person in vehicles", &menuInVehicles, [&] { g_inVehicles = menuInVehicles; g_vehicleToggled = true; })
+        .Float("FOV first person", &fov.firstPerson, 0.5f, 2.0f, 0.1f, 1, saveFov)
+        .Float("FOV third person", &fov.thirdPerson, 0.5f, 2.0f, 0.1f, 1, saveFov);
+    wheelPage.Int("Centering force %", &wheel.spring, 0, 100, 5, [&] { applyWheel(true); })
+        .Int("Centering at small turns %", &wheel.floor, 0, 100, 10, [&] { applyWheel(true); })
+        .Int("Damping %", &wheel.damper, 0, 100, 5, [&] { applyWheel(true); })
+        .Int("Impact / rumble %", &wheel.rumble, 0, 100, 5, [&] { applyWheel(true); })
+        .Float("Steering sensitivity", &wheel.gain, 0.5f, 4.0f, 0.1f, 1, [&] { applyWheel(true); })
+        .Float("Anti dead zone", &wheel.antiDead, 0.0f, 0.5f, 0.05f, 2, [&] { applyWheel(true); });
+    shvi::vi::EngineBackend backend;
+    Log("first_person_native: F5 opens the view and wheel menu");
+
     std::uintptr_t lastObj = 0;
     std::int32_t lastMode = -99, lastPrev = -99, lastReq = -99;
     std::int32_t savedRequest = 0;
     bool holding = false;
     bool lastOnFoot = true;
+    bool lastAiming = false;
     unsigned frame = 0;
 
     for (;;) {
+        for (ui::Action a; (a = g_menuInput.Pop()) != ui::Action::None;) {
+            menuFirstPerson = g_wantFirstPerson;
+            menuInVehicles = g_inVehicles;
+            menu.Handle(a);
+        }
+        if (menu.IsOpen()) {
+            shvi::vi::DisableMenuControls();
+            ui::Submit(backend, menu.Layout(style));
+        }
         if (finalFov && g_findWriters.exchange(false)) FindFovWriters(base, finalFov);
         if (const int step = g_fovStep.exchange(0)) {
             const float next = std::round((fov.firstPerson + 0.1f * step) * 10.0f) / 10.0f;
@@ -552,7 +658,20 @@ void ScriptMain(void*) {
         if (obj) {
             if (obj != lastObj) { Dump(obj, "camera object"); lastObj = obj; }
             const auto mode = Field<std::int32_t>(obj, OFF_MODE);
-            g_fovScale = mode == MODE_FIRST_PERSON ? fov.firstPerson : fov.thirdPerson;
+            // Aiming or shooting: the game zooms from the FOV it last drew, which we
+            // widened, and widening that again made the view pump in and out. While
+            // the player aims the scale eases back to 1, and out again after.
+            const shvi_entity_ref me = N::PLAYER_PED_ID();
+            const bool aiming = N::IS_AIM_CAM_ACTIVE() || N::IS_FIRST_PERSON_AIM_CAM_ACTIVE() ||
+                                N::IS_PLAYER_FREE_AIMING(N::GET_PLAYER_INDEX()) || N::IS_PED_SHOOTING(me);
+            if (aiming != lastAiming) {
+                Log("first_person_native: %s", aiming ? "aiming: FOV eased back to the game's" : "not aiming: FOV widened again");
+                lastAiming = aiming;
+            }
+            const float target = mode == MODE_FIRST_PERSON ? (aiming ? 1.0f : fov.firstPerson) : fov.thirdPerson;
+            const float now = g_fovScale.load();
+            const float step = 0.08f;
+            g_fovScale = now < target ? std::min(target, now + step) : std::max(target, now - step);
             if (finalFov && frame % 180 == 0 && mode == MODE_FIRST_PERSON) {
                 Log("first_person_native: final FOV %.1f deg (first person)", *finalFov);
             }
