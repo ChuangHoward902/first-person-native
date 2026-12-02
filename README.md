@@ -12,11 +12,16 @@ An SHVI plugin that turns on the game's own built-in first-person view, which th
 
 ## Tested with
 
+> **Tested on one PC only (mine).** It may not work the same on other hardware, other runtime versions or other game builds.
+
+
 | Component | Version |
 |---|---|
 | Runtime | [eikkapine/victory-amd](https://github.com/eikkapine/victory-amd) v2026.11.30.8, rebuilt with the SHVI hosted-start adapter from [Keel62155/VIctoryTrainer](https://github.com/Keel62155/VIctoryTrainer) |
 | SHVI core | Built from the SDK revision pinned by VIctoryTrainer |
 | GPU | AMD Radeon RX 9070 XT |
+| CPU / RAM | AMD Ryzen 7 7800X3D, 64 GB |
+| OS | Windows 11 |
 
 The released victory-amd build does not include the SHVI adapter. To add it to victory-amd or any other VIctory fork, follow the "Integrate a VIctory fork" section of the [VIctoryTrainer README](https://github.com/Keel62155/VIctoryTrainer#integrate-a-victory-fork). The adapter is GPL-3.0 and is not included in this repository.
 
@@ -37,7 +42,6 @@ Other VIctory forks should work if they call the SHVI hosted-start adapter after
 
 | Key | Action | Default |
 |---|---|---|
-| F5 | Open / close the in-game menu (view and wheel settings) | |
 | F6 | First person on / off | Off |
 | F8 | Keep first person in vehicles too (experimental) | On |
 | `=` / Numpad `+` | Widen the first-person view by 0.1 (saved to the ini) | |
@@ -70,12 +74,18 @@ The game's first-person view is about 54° vertical (about 84° horizontal at 16
 
 How: every camera frame is copied by one function that stores the frame's FOV (RVA `0x53AFAC5`). The plugin hooks that store through a stub in `int3` padding, and only for the final rendered frame widens the FOV by the multiplier for the current view. Everything that renders from the final frame then uses it.
 
-## In-game menu (F5)
+## Control from another plugin
 
-F5 opens a menu drawn by the game's own UI functions. Arrow keys or Numpad 8 / 2 move, Left / Right (Numpad 4 / 6) change a value, Enter selects, Backspace goes back. Every change takes effect at once and is saved to `first_person_native.ini`.
+Another SHVI plugin in the same process can drive this one through environment variables. Every few frames this plugin takes (and clears) these, then saves the FOV to its ini:
 
-- **View / FOV**: first person on / off, first person in vehicles, first-person FOV, third-person FOV.
-- **Steering wheel**: centering force, centering at small turns (the share of the centering that pulls in full as soon as the wheel leaves the centre), damping, impact / rumble, steering sensitivity and anti dead zone. These are handed to the runtime as `VICTORY_WHEEL_*` environment variables and saved under `[wheel]`. They only do something with a VIctory runtime that has steering-wheel support reading those variables; the released runtimes do not.
+| Variable | Value |
+|---|---|
+| `FIRST_PERSON_NATIVE_SET_ENABLED` | `1` / `0`: first person on / off |
+| `FIRST_PERSON_NATIVE_SET_IN_VEHICLES` | `1` / `0` |
+| `FIRST_PERSON_NATIVE_SET_FOV_FIRST` | first-person multiplier, `0.5` to `2.0` |
+| `FIRST_PERSON_NATIVE_SET_FOV_THIRD` | third-person multiplier, `0.5` to `2.0` |
+
+It publishes its current state as `FIRST_PERSON_NATIVE_ENABLED`, `FIRST_PERSON_NATIVE_IN_VEHICLES`, `FIRST_PERSON_NATIVE_FOV_FIRST` and `FIRST_PERSON_NATIVE_FOV_THIRD`. [control-menu](https://github.com/ChuangHoward902/control-menu) uses this for an in-game F5 menu.
 
 ## Aiming
 
