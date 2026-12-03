@@ -6,6 +6,26 @@ An SHVI plugin that turns on the game's own built-in first-person view, which th
 
 > **For GTA VI, story mode only.** Made for the Xbox Series build of Grand Theft Auto VI (version 1.0.2.1) running on PC through a VIctory runtime. Single-player story mode only: do not use it online.
 
+## Quick checklist (for people and AI assistants)
+
+Go through these in order. Each step says how to check it and what to do if it fails. All logs are in `shvi\shvi.log` next to `shvi_core.dll`.
+
+1. **Game build.** You run the GTA VI Xbox Series build with PE timestamp `1794606036`, in story mode.
+   - Not that build: stop. The plugin checks the game code and does nothing on other builds.
+2. **SHVI files.** Some folder has `shvi\shvi_core.dll` and `shvi\plugins\`, and it's **outside** the game folder (for example from [VIctoryTrainer](https://github.com/Keel62155/VIctoryTrainer)).
+   - Missing: install the SHVI core first.
+3. **Runtime with SHVI hosted start.** Your `victory.exe` is ReVIctory with `01-revictory-shvi-hosted-start.patch`, or the prebuilt `victory.exe` from the [aim-lock Releases](https://github.com/ChuangHoward902/aim-lock/releases).
+   - Stock ReVIctory, stock VIctory or victory-amd: SHVI never loads, so replace `victory.exe` (back up the old one) or build with the patch.
+4. **SHVI turned on at launch.** These environment variables are set for `victory.exe` (your launcher may set them for you):
+   - `VICTORY_SCRIPTHOOK=1`
+   - `VICTORY_SCRIPTHOOK_DIR=<the folder from step 2>`. It defaults to `..\scripthook` next to `victory.exe`.
+   - Check: the console prints `ScriptHook VI accepted hosted startup`, and `shvi\shvi.log` gets written.
+   - If it says `ScriptHook VI skipped: unsupported title timestamp`, see step 1. If it says `must be outside the game folder`, move the SHVI folder.
+5. **Plugin installed.** `first_person_native.asi` (and optionally `first_person_native.ini`) is in `shvi\plugins\`. No aim nudge patch is needed.
+   - Check: `shvi\shvi.log` has `first_person_native: camera capture installed` and `first_person_native: ready.`
+   - `... does not match this build; nothing changed`: wrong game build (step 1).
+6. **In game.** Press F6 for first person. `[fov] first_person` / `third_person` in the ini set the view width (0.5 to 2.0).
+
 ## Requirements (read first)
 
 The plugin runs inside ScriptHook VI (SHVI). A runtime that can't load SHVI plugins never loads it.
