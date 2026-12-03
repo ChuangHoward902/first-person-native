@@ -6,28 +6,39 @@ An SHVI plugin that turns on the game's own built-in first-person view, which th
 
 > **For GTA VI, story mode only.** Made for the Xbox Series build of Grand Theft Auto VI (version 1.0.2.1) running on PC through a VIctory runtime. Single-player story mode only: do not use it online.
 
-## Requirements
+## Requirements (read first)
 
-- Your own copy of the supported Xbox Series build of the game (PE timestamp `1794606036`). The plugin checks the exact code it relies on at startup. With any other build it logs a message and changes nothing.
-- A VIctory runtime that supports SHVI hosted start (the `VICTORY_SCRIPTHOOK=1` adapter). Not every VIctory fork has this.
-- The SHVI core (`shvi_core.dll`) built from the SHVI SDK by [modpapi](https://github.com/modpapi), installed with its `shvi\plugins\` folder.
+The plugin runs inside ScriptHook VI (SHVI). A runtime that can't load SHVI plugins never loads it.
+
+| What | Why | Where |
+|---|---|---|
+| Your own copy of the GTA VI Xbox Series build (PE timestamp `1794606036`) | the plugin checks the exact game code it patches at startup; on any other build it logs a message and changes nothing | not included |
+| **A VIctory runtime with SHVI hosted start** (the `VICTORY_SCRIPTHOOK=1` adapter) | loads SHVI and its plugins | see the next table |
+| ScriptHook VI core (`shvi_core.dll`) and a `shvi\plugins\` folder | loads the plugin | built from the SHVI SDK by [modpapi](https://github.com/modpapi), for example through [VIctoryTrainer](https://github.com/Keel62155/VIctoryTrainer) |
+| Story mode | | never online |
+
+Which runtime works:
+
+| Runtime | Works? |
+|---|---|
+| [ReVIctory](https://github.com/ReTerryDavis/ReVIctory) + [`01-revictory-shvi-hosted-start.patch`](https://github.com/ChuangHoward902/aim-lock/tree/main/patches) | ✅ (what I use) |
+| The patched `victory.exe` from the [aim-lock Releases](https://github.com/ChuangHoward902/aim-lock/releases) | ✅ |
+| Any VIctory fork rebuilt with the adapter (see the "Integrate a VIctory fork" section of the [VIctoryTrainer README](https://github.com/Keel62155/VIctoryTrainer#integrate-a-victory-fork)) | ✅ should work |
+| Stock ReVIctory, stock victory-amd | ❌ no SHVI support, the plugin is never loaded |
+
+The adapter is GPL-3.0 and is not included in this repository. Unlike aim-lock, this plugin doesn't need the aim nudge patch.
 
 ## Tested with
 
 > **Tested on one PC only (mine).** It may not work the same on other hardware, other runtime versions or other game builds.
 
-
 | Component | Version |
 |---|---|
-| Runtime | [eikkapine/victory-amd](https://github.com/eikkapine/victory-amd) v2026.11.30.8, rebuilt with the SHVI hosted-start adapter from [Keel62155/VIctoryTrainer](https://github.com/Keel62155/VIctoryTrainer) |
+| Runtime | ReVIctory `631b2ed` + the SHVI hosted-start patch (earlier: eikkapine/victory-amd v2026.11.30.8 rebuilt with the adapter) |
 | SHVI core | Built from the SDK revision pinned by VIctoryTrainer |
 | GPU | AMD Radeon RX 9070 XT |
 | CPU / RAM | AMD Ryzen 7 7800X3D, 64 GB |
 | OS | Windows 11 |
-
-The released victory-amd build does not include the SHVI adapter. To add it to victory-amd or any other VIctory fork, follow the "Integrate a VIctory fork" section of the [VIctoryTrainer README](https://github.com/Keel62155/VIctoryTrainer#integrate-a-victory-fork). The adapter is GPL-3.0 and is not included in this repository.
-
-Other VIctory forks should work if they call the SHVI hosted-start adapter after the game image is mapped. The plugin checks the game code it relies on and does nothing if it does not match.
 
 ## Install
 
