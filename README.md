@@ -91,7 +91,9 @@ It publishes its current state as `FIRST_PERSON_NATIVE_ENABLED`, `FIRST_PERSON_N
 
 ## Aiming
 
-While the player aims or shoots in first person, the widened FOV eases back to the game's own value and widens again afterwards. The game zooms the aim camera from the FOV it last drew; widening that again made the view pump in and out.
+On foot in first person the view holds one FOV: aiming, shooting, punching and other camera effects leave it alone, so the picture never pumps in and out. The FOV held is the one the view had once the mode settled (15 frames after entering first person or leaving a vehicle). Set `aim_zoom=1` under `[fov]` to get the game's own aim zoom back while aiming.
+
+The plugin also exports `first_person_native_camera()`, which returns the camera object it found (0 until then), for other plugins in the same process.
 
 ## How it works
 

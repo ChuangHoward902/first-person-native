@@ -90,6 +90,9 @@ constexpr std::uintptr_t FRAME_FOV_OFFSET = 0x50;
 
 std::atomic<const void*> g_finalFrame{nullptr};
 std::atomic<float> g_fovScale{1.0f};
+// First person while aiming or shooting: hold the FOV the game drew last while free.
+std::atomic<bool> g_aimLock{false};
+std::atomic<float> g_freeFov{0.0f};
 
 float WidenFov(float degrees, float scale);
 
@@ -126,13 +129,19 @@ float FovFilter(float fov, const void* dst) {
     NoteDst(dst, fov);
     if (!g_widenAll.load(std::memory_order_relaxed) && dst != g_finalFrame.load(std::memory_order_relaxed)) return fov;
     const float s = g_fovScale.load(std::memory_order_relaxed);
-    if (s == 1.0f || !(fov > 1.0f && fov < 170.0f)) return fov;
+    const bool locked = g_aimLock.load(std::memory_order_relaxed);
+    if ((s == 1.0f && !locked) || !(fov > 1.0f && fov < 170.0f)) return fov;
     std::uint32_t bits;
     std::memcpy(&bits, &fov, 4);
     for (const auto& r : g_recent) {
         if (r.load(std::memory_order_relaxed) == bits) return fov;  // already widened
     }
-    const float out = WidenFov(fov, s);
+    // The game's own FOV while the view is free; on foot in first person the view
+    // keeps that one, so aim zoom, melee and other camera effects never show.
+    if (!locked) g_freeFov.store(fov, std::memory_order_relaxed);
+    const float base = locked ? g_freeFov.load(std::memory_order_relaxed) : fov;
+    if (!(base > 1.0f && base < 170.0f)) return fov;
+    const float out = WidenFov(base, s);
     std::memcpy(&bits, &out, 4);
     g_recent[g_recentAt.fetch_add(1, std::memory_order_relaxed) % RECENT].store(bits, std::memory_order_relaxed);
     return out;
@@ -554,6 +563,11 @@ void ScriptMain(void*) {
     bool holding = false;
     bool lastOnFoot = true;
     bool lastAiming = false;
+    ULONGLONG aimSeenAt = 0;
+    int steadyFrames = 0;
+    std::int32_t steadyMode = -99;
+    bool steadyOnFoot = true;
+    bool aimZoom = GetPrivateProfileIntW(L"fov", L"aim_zoom", 0, ini.c_str()) != 0;
     unsigned frame = 0;
 
     for (;;) {
@@ -592,6 +606,7 @@ void ScriptMain(void*) {
         }
         if (++frame % 180 == 0) {
             g_widenAll = GetPrivateProfileIntW(L"fov", L"all_frames", 1, ini.c_str()) != 0;
+            aimZoom = GetPrivateProfileIntW(L"fov", L"aim_zoom", 0, ini.c_str()) != 0;
             const FovSettings next = LoadFov(ini);
             if (next.firstPerson != fov.firstPerson || next.thirdPerson != fov.thirdPerson) {
                 fov = next;
@@ -603,17 +618,29 @@ void ScriptMain(void*) {
         if (obj) {
             if (obj != lastObj) { Dump(obj, "camera object"); lastObj = obj; }
             const auto mode = Field<std::int32_t>(obj, OFF_MODE);
-            // Aiming or shooting: the game zooms from the FOV it last drew, which we
-            // widened, and widening that again made the view pump in and out. While
-            // the player aims the scale eases back to 1, and out again after.
+            // On foot in first person the view holds one FOV (`FovFilter`, `g_aimLock`):
+            // aiming, shooting, punching and any other camera effect leave it alone.
+            // The FOV held is the one the view had once the mode settled (15 frames
+            // after entering first person or leaving a vehicle). `aim_zoom=1` in the
+            // ini gives the game's own aim zoom back while aiming.
             const shvi_entity_ref me = N::PLAYER_PED_ID();
-            const bool aiming = N::IS_AIM_CAM_ACTIVE() || N::IS_FIRST_PERSON_AIM_CAM_ACTIVE() ||
-                                N::IS_PLAYER_FREE_AIMING(N::GET_PLAYER_INDEX()) || N::IS_PED_SHOOTING(me);
+            const bool footNow = !N::IS_PED_IN_ANY_VEHICLE(me, false, false, false);
+            if (mode != steadyMode || footNow != steadyOnFoot) {
+                steadyMode = mode; steadyOnFoot = footNow; steadyFrames = 0;
+            } else if (steadyFrames < 1000) {
+                ++steadyFrames;
+            }
+            const bool aimSignal = N::IS_AIM_CAM_ACTIVE() || N::IS_FIRST_PERSON_AIM_CAM_ACTIVE() ||
+                                   N::IS_PLAYER_FREE_AIMING(N::GET_PLAYER_INDEX()) || N::IS_PED_SHOOTING(me);
+            const ULONGLONG nowMs = GetTickCount64();
+            if (aimSignal) aimSeenAt = nowMs;
+            const bool aiming = aimSignal || (aimSeenAt && nowMs - aimSeenAt < 500);
             if (aiming != lastAiming) {
-                Log("first_person_native: %s", aiming ? "aiming: FOV eased back to the game's" : "not aiming: FOV widened again");
+                Log("first_person_native: %s", aiming ? "aiming: view held" : "not aiming: view free");
                 lastAiming = aiming;
             }
-            const float target = mode == MODE_FIRST_PERSON ? (aiming ? 1.0f : fov.firstPerson) : fov.thirdPerson;
+            g_aimLock = mode == MODE_FIRST_PERSON && footNow && steadyFrames >= 15 && !(aiming && aimZoom);
+            const float target = mode == MODE_FIRST_PERSON ? (aiming && aimZoom ? 1.0f : fov.firstPerson) : fov.thirdPerson;
             const float now = g_fovScale.load();
             const float step = 0.08f;
             g_fovScale = now < target ? std::min(target, now + step) : std::max(target, now - step);
@@ -658,6 +685,10 @@ void ScriptMain(void*) {
 }
 
 }  // namespace
+
+// The camera object this plugin records, for other plugins (aim_lock); 0 until
+// the game has updated its camera once.
+extern "C" __declspec(dllexport) std::uintptr_t first_person_native_camera() { return g_lastObject; }
 
 extern "C" SHVI_PLUGIN_EXPORT int shvi_plugin_load(const shvi_api* api) {
     if (!api || api->abi_major != SHVI_ABI_MAJOR || !SHVI_API_HAS(api, keyboard_register)) {
