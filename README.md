@@ -1,6 +1,36 @@
-# first_person_native (experimental)
+# gta6-fov-wheel
 
-An SHVI plugin that turns on the game's own built-in first-person view, which the game ships but does not expose. It does not add a custom camera. It asks the game's camera system to switch to the first-person mode that is already there.
+First-person view, FOV and steering-wheel support for GTA VI **story mode** on PC, running under **ReVIctory only**. Also includes an in-game F5 settings menu and the no-dark-edges fix.
+
+## ⬇️ Download
+
+**[GTA6-FOV-Wheel.zip](https://github.com/ChuangHoward902/gta6-fov-wheel/releases/latest)**: one pack with the patched `victory.exe`, every plugin below, a bilingual (中文 / English) README and the source.
+
+Looking for the aim lock and ESP? Those are a separate pack: [GTA6-Trainer.zip](https://github.com/ChuangHoward902/aim-lock/releases/latest).
+
+### What to copy for what you want
+
+Everything needs the pack's `victory.exe` (back up yours first). Plugins go into `shvi\plugins\`.
+
+| You want | ScriptHook VI (SHVI) | Plugins to copy | Launch overrides |
+|---|---|---|---|
+| **FOV / first person only** | needed | `first_person_native.asi` + `.ini` (add `control_menu.asi` for the F5 menu) | `VICTORY_SCRIPTHOOK=1;VICTORY_SCRIPTHOOK_DIR=<folder with shvi\shvi_core.dll>` |
+| **Steering wheel only** | not needed | none | `VICTORY_WHEEL=1` |
+| **Wheel + off on foot + F5 menu** | needed | `wheel_link.asi`, `control_menu.asi` | both of the above |
+| **Everything** | needed | all `.asi` files and their `.ini` | both of the above |
+
+| Plugin | What it does | Details |
+|---|---|---|
+| `first_person_native` | First person on/off (F6), FOV for first and third person | this README, below |
+| `control_menu` | F5 menu: FOV and wheel settings, live | [control-menu](https://github.com/ChuangHoward902/control-menu) |
+| `wheel_link` | Turns the wheel off while you're on foot | [wheel-support](https://github.com/ChuangHoward902/wheel-support) (all `VICTORY_WHEEL_*` settings, finding your wheel's buttons) |
+| `no_dark_edges` | Removes the dark screen-edge gradient | [no-dark-edges](https://github.com/ChuangHoward902/no-dark-edges) |
+
+> **ReVIctory only.** Stock ReVIctory, VIctory, victory-amd and Darner won't load these plugins or the wheel. **Wheel tested with a MOZA R3 only.** Tested on one PC only (RX 9070 XT, Ryzen 7 7800X3D, 64 GB, Windows 11). ReVIctory is mainly optimized for AMD; NVIDIA support is still a work in progress.
+
+---
+
+The rest of this README covers the first-person / FOV plugin (`first_person_native`).
 
 > **This repository contains no game files.** You must supply your own copy of the game. Nothing here downloads, extracts or redistributes game content.
 
@@ -14,7 +44,7 @@ Go through these in order. Each step says how to check it and what to do if it f
    - Not that build: stop. The plugin checks the game code and does nothing on other builds.
 2. **SHVI files.** Some folder has `shvi\shvi_core.dll` and `shvi\plugins\`, and it's **outside** the game folder (for example from [VIctoryTrainer](https://github.com/Keel62155/VIctoryTrainer)).
    - Missing: install the SHVI core first.
-3. **Runtime with SHVI hosted start.** Your `victory.exe` is ReVIctory with `01-revictory-shvi-hosted-start.patch`, or the prebuilt `victory.exe` from the [first-person-native Releases](https://github.com/ChuangHoward902/first-person-native/releases) (GTA6-FOV-Wheel.zip).
+3. **Runtime with SHVI hosted start.** Your `victory.exe` is ReVIctory with `01-revictory-shvi-hosted-start.patch`, or the prebuilt `victory.exe` from the [gta6-fov-wheel Releases](https://github.com/ChuangHoward902/gta6-fov-wheel/releases) (GTA6-FOV-Wheel.zip).
    - Stock ReVIctory, stock VIctory or victory-amd: SHVI never loads, so replace `victory.exe` (back up the old one) or build with the patch.
 4. **SHVI turned on at launch.** These environment variables are set for `victory.exe` (your launcher may set them for you):
    - `VICTORY_SCRIPTHOOK=1`
@@ -42,7 +72,7 @@ Which runtime works:
 | Runtime | Works? |
 |---|---|
 | [ReVIctory](https://github.com/ReTerryDavis/ReVIctory) + [`01-revictory-shvi-hosted-start.patch`](https://github.com/ChuangHoward902/aim-lock/tree/main/patches) | ✅ (what I use) |
-| The patched `victory.exe` from the [first-person-native Releases](https://github.com/ChuangHoward902/first-person-native/releases) (GTA6-FOV-Wheel.zip) | ✅ |
+| The patched `victory.exe` from the [gta6-fov-wheel Releases](https://github.com/ChuangHoward902/gta6-fov-wheel/releases) (GTA6-FOV-Wheel.zip) | ✅ |
 | Any VIctory fork rebuilt with the adapter (see the "Integrate a VIctory fork" section of the [VIctoryTrainer README](https://github.com/Keel62155/VIctoryTrainer#integrate-a-victory-fork)) | ✅ should work |
 | Stock ReVIctory, stock victory-amd | ❌ no SHVI support, the plugin is never loaded |
 
