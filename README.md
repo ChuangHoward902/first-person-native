@@ -14,7 +14,7 @@ Go through these in order. Each step says how to check it and what to do if it f
    - Not that build: stop. The plugin checks the game code and does nothing on other builds.
 2. **SHVI files.** Some folder has `shvi\shvi_core.dll` and `shvi\plugins\`, and it's **outside** the game folder (for example from [VIctoryTrainer](https://github.com/Keel62155/VIctoryTrainer)).
    - Missing: install the SHVI core first.
-3. **Runtime with SHVI hosted start.** Your `victory.exe` is ReVIctory with `01-revictory-shvi-hosted-start.patch`, or the prebuilt `victory.exe` from the [aim-lock Releases](https://github.com/ChuangHoward902/aim-lock/releases).
+3. **Runtime with SHVI hosted start.** Your `victory.exe` is ReVIctory with `01-revictory-shvi-hosted-start.patch`, or the prebuilt `victory.exe` from the [first-person-native Releases](https://github.com/ChuangHoward902/first-person-native/releases) (GTA6-FOV-Wheel.zip).
    - Stock ReVIctory, stock VIctory or victory-amd: SHVI never loads, so replace `victory.exe` (back up the old one) or build with the patch.
 4. **SHVI turned on at launch.** These environment variables are set for `victory.exe` (your launcher may set them for you):
    - `VICTORY_SCRIPTHOOK=1`
@@ -42,7 +42,7 @@ Which runtime works:
 | Runtime | Works? |
 |---|---|
 | [ReVIctory](https://github.com/ReTerryDavis/ReVIctory) + [`01-revictory-shvi-hosted-start.patch`](https://github.com/ChuangHoward902/aim-lock/tree/main/patches) | ✅ (what I use) |
-| The patched `victory.exe` from the [aim-lock Releases](https://github.com/ChuangHoward902/aim-lock/releases) | ✅ |
+| The patched `victory.exe` from the [first-person-native Releases](https://github.com/ChuangHoward902/first-person-native/releases) (GTA6-FOV-Wheel.zip) | ✅ |
 | Any VIctory fork rebuilt with the adapter (see the "Integrate a VIctory fork" section of the [VIctoryTrainer README](https://github.com/Keel62155/VIctoryTrainer#integrate-a-victory-fork)) | ✅ should work |
 | Stock ReVIctory, stock victory-amd | ❌ no SHVI support, the plugin is never loaded |
 
